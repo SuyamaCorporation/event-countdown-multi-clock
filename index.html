@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>イベント カウントダウン マルチ時計</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #08090f; }
+  .event-card { transition: all 0.3s ease; }
+  .event-card:hover { transform: translateY(-2px); }
+  .countdown-digit { font-variant-numeric: tabular-nums; font-weight: 900; }
+  @keyframes confetti-fall {
+    0% { transform: translateY(-20px) rotate(0deg); opacity: 1; }
+    100% { transform: translateY(60px) rotate(360deg); opacity: 0; }
+  }
+  .confetti-piece { animation: confetti-fall 1s ease forwards; display: inline-block; }
+  @keyframes complete-pulse { 0%,100% { box-shadow: 0 0 10px rgba(250,204,21,0.3); } 50% { box-shadow: 0 0 30px rgba(250,204,21,0.8); } }
+  .completed { animation: complete-pulse 2s ease infinite; }
+  .progress-bar { transition: width 0.5s ease; }
+  input[type=datetime-local] { color-scheme: dark; }
+</style>
+</head>
+<body class="text-white min-h-screen">
+<div class="max-w-4xl mx-auto px-4 py-8">
+  <header class="text-center mb-8">
+    <h1 class="text-3xl font-bold text-indigo-300 mb-1">⏰ イベント カウントダウン マルチ時計</h1>
+    <p class="text-gray-500 text-sm">複数のイベントを同時にカウントダウン</p>
+  </header>
+
+  <!-- Add Event Form -->
+  <div class="bg-gray-900 rounded-2xl p-6 mb-8 border border-gray-800">
+    <h2 class="text-indigo-300 font-semibold mb-4">＋ イベントを追加</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+      <div>
+        <label class="text-gray-400 text-sm block mb-1" for="event-name">イベント名</label>
+        <input type="text" id="event-name" maxlength="30" placeholder="例: 誕生日パーティー" aria-label="イベント名"
+          class="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-2 text-white placeholder-gray-600">
+      </div>
+      <div>
+        <label class="text-gray-400 text-sm block mb-1" for="event-datetime">日時</label>
+        <input type="datetime-local" id="event-datetime" aria-label="イベント日時"
+          class="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-2 text-white">
+      </div>
+    </div>
+    <div class="flex gap-3 items-center">
+      <div class="flex gap-2">
+        <span class="text-gray-400 text-sm">色タグ:</span>
+        <div id="color-options" class="flex gap-2">
+          <button onclick="selectColor('#6366f1')" style="background:#6366f1" class="w-7 h-7 rounded-full border-2 border-transparent color-opt" aria-label="インディゴ" data-color="#6366f1"></button>
+          <button onclick="selectColor('#ec4899')" style="background:#ec4899" class="w-7 h-7 rounded-full border-2 border-transparent color-opt" aria-label="ピンク" data-color="#ec4899"></button>
+          <button onclick="selectColor('#10b981')" style="background:#10b981" class="w-7 h-7 rounded-full border-2 border-transparent color-opt" aria-label="グリーン" data-color="#10b981"></button>
+          <button onclick="selectColor('#f59e0b')" style="background:#f59e0b" class="w-7 h-7 rounded-full border-2 border-transparent color-opt" aria-label="アンバー" data-color="#f59e0b"></button>
+          <button onclick="selectColor('#ef4444')" style="background:#ef4444" class="w-7 h-7 rounded-full border-2 border-transparent color-opt" aria-label="レッド" data-color="#ef4444"></button>
+          <button onclick="selectColor('#06b6d4')" style="background:#06b6d4" class="w-7 h-7 rounded-full border-2 border-transparent color-opt" aria-label="シアン" data-color="#06b6d4"></button>
+        </div>
+      </div>
+      <button onclick="addEvent()" aria-label="イベントを追加"
+        class="ml-auto px-6 py-2 bg-indigo-700 hover:bg-indigo-600 rounded-xl font-semibold transition-colors">
+        追加
+      </button>
+    </div>
+    <p id="add-error" class="text-red-400 text-sm mt-2 h-5"></p>
+  </div>
+
+  <!-- Sort -->
+  <div class="flex justify-between items-center mb-4">
+    <span class="text-gray-500 text-sm" id="event-count">0件のイベント</span>
+    <div class="flex gap-2">
+      <button onclick="sortEvents()" class="text-xs px-3 py-1 bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-400 transition-colors">
+        📅 近い順に並び替え
+      </button>
+      <button onclick="clearCompleted()" class="text-xs px-3 py-1 bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-400 transition-colors">
+        🗑 完了済みを削除
+      </button>
+    </div>
+  </div>
+
+  <!-- Confetti container -->
+  <div id="confetti-container" class="fixed inset-0 pointer-events-none overflow-hidden z-50"></div>
+
+  <!-- Events Grid -->
+  <div id="events-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
+
+  <p id="empty-msg" class="text-center text-gray-600 mt-12">イベントを追加してカウントダウンを開始しましょう</p>
+</div>
+
+<script>
+let events = JSON.parse(localStorage.getItem('countdown_events') || '[]');
+let selectedColor = '#6366f1';
+let tickInterval = null;
+let completedSet = new Set();
+
+// Init default events
+if (events.length === 0) {
+  const now = new Date();
+  events = [
+    {
+      id: 1, name: '新年 2027', color: '#6366f1',
+      target: new Date('2027-01-01T00:00:00').toISOString(),
+      created: new Date(now.getTime() - 30*24*60*60*1000).toISOString()
+    },
+    {
+      id: 2, name: 'プロジェクト締め切り', color: '#ef4444',
+      target: new Date(now.getTime() + 7*24*60*60*1000).toISOString(),
+      created: now.toISOString()
+    }
+  ];
+  saveEvents();
+}
+
+function selectColor(c) {
+  selectedColor = c;
+  document.querySelectorAll('.color-opt').forEach(btn => {
+    btn.style.borderColor = btn.dataset.color === c ? '#fff' : 'transparent';
+  });
+}
+selectColor('#6366f1');
+
+// Set default datetime to tomorrow
+const tomorrow = new Date(Date.now() + 24*60*60*1000);
+document.getElementById('event-datetime').value = tomorrow.toISOString().slice(0,16);
+
+function addEvent() {
+  const name = document.getElementById('event-name').value.trim();
+  const dt = document.getElementById('event-datetime').value;
+  const err = document.getElementById('add-error');
+
+  if (!name) { err.textContent = 'イベント名を入力してください'; return; }
+  if (!dt) { err.textContent = '日時を選択してください'; return; }
+  if (events.length >= 10) { err.textContent = '最大10件まで登録できます'; return; }
+  err.textContent = '';
+
+  events.push({
+    id: Date.now(),
+    name,
+    color: selectedColor,
+    target: new Date(dt).toISOString(),
+    created: new Date().toISOString()
+  });
+  saveEvents();
+  document.getElementById('event-name').value = '';
+  renderAll();
+}
+
+function removeEvent(id) {
+  events = events.filter(e => e.id !== id);
+  saveEvents();
+  renderAll();
+}
+
+function sortEvents() {
+  const now = Date.now();
+  events.sort((a, b) => {
+    const da = new Date(a.target) - now;
+    const db = new Date(b.target) - now;
+    // Past events go to end
+    if (da < 0 && db < 0) return da - db;
+    if (da < 0) return 1;
+    if (db < 0) return -1;
+    return da - db;
+  });
+  saveEvents();
+  renderAll();
+}
+
+function clearCompleted() {
+  const now = Date.now();
+  events = events.filter(e => new Date(e.target) > now);
+  saveEvents();
+  renderAll();
+}
+
+function saveEvents() {
+  localStorage.setItem('countdown_events', JSON.stringify(events));
+}
+
+function renderAll() {
+  const grid = document.getElementById('events-grid');
+  grid.innerHTML = '';
+  const empty = document.getElementById('empty-msg');
+  document.getElementById('event-count').textContent = `${events.length}件のイベント`;
+
+  if (events.length === 0) {
+    empty.style.display = 'block';
+    return;
+  }
+  empty.style.display = 'none';
+
+  events.forEach(ev => {
+    const card = document.createElement('div');
+    card.id = `card-${ev.id}`;
+    card.className = 'event-card bg-gray-900 rounded-2xl p-5 border border-gray-800';
+    card.style.borderTopColor = ev.color;
+    card.style.borderTopWidth = '3px';
+    grid.appendChild(card);
+    updateCard(ev, card);
+  });
+
+  // Update loop
+  if (tickInterval) clearInterval(tickInterval);
+  tickInterval = setInterval(() => {
+    events.forEach(ev => {
+      const card = document.getElementById(`card-${ev.id}`);
+      if (card) updateCard(ev, card);
+    });
+  }, 1000);
+}
+
+function updateCard(ev, card) {
+  const now = Date.now();
+  const target = new Date(ev.target).getTime();
+  const created = new Date(ev.created).getTime();
+  const diff = target - now;
+  const totalDuration = target - created;
+  const elapsed = now - created;
+  const progress = Math.min(100, Math.max(0, (elapsed / totalDuration) * 100));
+
+  const isPast = diff <= 0;
+
+  // Check for newly completed
+  if (isPast && !completedSet.has(ev.id)) {
+    completedSet.add(ev.id);
+    launchConfetti();
+  }
+
+  let content = '';
+  if (isPast) {
+    const elapsed2 = Math.abs(diff);
+    const d = Math.floor(elapsed2 / 86400000);
+    const h = Math.floor((elapsed2 % 86400000) / 3600000);
+    content = `
+      <div class="flex justify-between items-start mb-3">
+        <h3 class="font-bold text-lg text-yellow-300">${escHtml(ev.name)}</h3>
+        <button onclick="removeEvent(${ev.id})" aria-label="削除" class="text-gray-600 hover:text-red-400 text-xl leading-none ml-2">×</button>
+      </div>
+      <div class="text-center py-3">
+        <span class="text-yellow-400 text-2xl font-bold">✅ 完了</span>
+        <p class="text-gray-500 text-sm mt-1">${d}日${h}時間 前に終了</p>
+      </div>
+      <div class="text-xs text-gray-600 mt-2">${new Date(ev.target).toLocaleString('ja-JP')}</div>
+    `;
+    card.classList.add('completed');
+  } else {
+    const days = Math.floor(diff / 86400000);
+    const hours = Math.floor((diff % 86400000) / 3600000);
+    const mins = Math.floor((diff % 3600000) / 60000);
+    const secs = Math.floor((diff % 60000) / 1000);
+    card.classList.remove('completed');
+    content = `
+      <div class="flex justify-between items-start mb-3">
+        <h3 class="font-bold text-lg" style="color:${ev.color}">${escHtml(ev.name)}</h3>
+        <button onclick="removeEvent(${ev.id})" aria-label="削除" class="text-gray-600 hover:text-red-400 text-xl leading-none ml-2">×</button>
+      </div>
+      <div class="flex justify-center gap-3 mb-3">
+        <div class="text-center">
+          <div class="countdown-digit text-3xl" style="color:${ev.color}">${String(days).padStart(2,'0')}</div>
+          <div class="text-gray-500 text-xs">日</div>
+        </div>
+        <div class="text-2xl text-gray-600 self-start pt-1">:</div>
+        <div class="text-center">
+          <div class="countdown-digit text-3xl">${String(hours).padStart(2,'0')}</div>
+          <div class="text-gray-500 text-xs">時間</div>
+        </div>
+        <div class="text-2xl text-gray-600 self-start pt-1">:</div>
+        <div class="text-center">
+          <div class="countdown-digit text-3xl">${String(mins).padStart(2,'0')}</div>
+          <div class="text-gray-500 text-xs">分</div>
+        </div>
+        <div class="text-2xl text-gray-600 self-start pt-1">:</div>
+        <div class="text-center">
+          <div class="countdown-digit text-3xl">${String(secs).padStart(2,'0')}</div>
+          <div class="text-gray-500 text-xs">秒</div>
+        </div>
+      </div>
+      <div class="w-full bg-gray-800 rounded-full h-2 mb-2">
+        <div class="progress-bar h-2 rounded-full" style="width:${progress.toFixed(1)}%;background:${ev.color}"></div>
+      </div>
+      <div class="flex justify-between text-xs text-gray-600">
+        <span>${new Date(ev.created).toLocaleDateString('ja-JP')}</span>
+        <span>${new Date(ev.target).toLocaleDateString('ja-JP')} まで ${days}日</span>
+      </div>
+    `;
+  }
+
+  card.innerHTML = content;
+}
+
+function launchConfetti() {
+  const container = document.getElementById('confetti-container');
+  const emojis = ['🎉','🎊','✨','⭐','🌟','🎈'];
+  for (let i = 0; i < 20; i++) {
+    setTimeout(() => {
+      const span = document.createElement('span');
+      span.className = 'confetti-piece fixed text-2xl pointer-events-none';
+      span.textContent = emojis[Math.floor(Math.random() * emojis.length)];
+      span.style.left = Math.random() * 100 + 'vw';
+      span.style.top = Math.random() * 50 + 'vh';
+      span.style.animationDelay = (Math.random() * 0.5) + 's';
+      container.appendChild(span);
+      setTimeout(() => span.remove(), 1500);
+    }, i * 80);
+  }
+}
+
+function escHtml(str) {
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Init
+renderAll();
+</script>
+</body>
+</html>
